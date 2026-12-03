@@ -36,7 +36,7 @@ export class CarAudio {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
     this.master.gain.setTargetAtTime(this.enabled ? 0.5 : 0, t, 0.05);
-    const f = Math.max(20, rpm / 60 * 2); // 4-cylinder: 2 combustion events per revolution
+    const f = Math.max(20, rpm / 60 * 4); // V8: 4 combustion events per revolution
     for (const { o, mul } of this.oscs) o.frequency.setTargetAtTime(f * mul, t, 0.02);
     this.engFilter.frequency.setTargetAtTime(400 + throttle * 2200 + rpm * 0.15, t, 0.05);
     this.engGain.gain.setTargetAtTime(0.12 + throttle * 0.18, t, 0.05);

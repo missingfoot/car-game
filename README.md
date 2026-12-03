@@ -27,8 +27,7 @@ Desktop controls: arrows/WASD, Space = handbrake, R = reset, C = camera.
 
 A flat 1.2 km grid (lines every 1 m, 10 m and 100 m). The ☰ menu has a teleport button for each zone:
 
-- **Stairs**: 10, 18 and 25 cm steps, plus 35 cm steps the car beaches on. Turn driver assists off for
-  the bigger stairs, because traction control cuts power when the wheels scrabble on the edges.
+- **Stairs**: 10, 18, 25 and 35 cm steps (the truck climbs them all; with assists on, TC can bog it down on the big ones)
 - **Rock garden**: 240 half-buried rocks that get bigger the further in you go, ten boulders, and loose rocks you can push around
 - **Jump park**: a 16 m gap jump (65–80 km/h), a tabletop, a 21° big kicker, a two-wheel ramp
   (30–50 km/h) and a platform with 28° loading ramps
@@ -38,35 +37,55 @@ A flat 1.2 km grid (lines every 1 m, 10 m and 100 m). The ☰ menu has a telepor
 - **speed bumps**, **washboard**, **curbs** and a 15° **side slope**
 - **ice** and **dirt** patches, and a **crash zone** (box wall, barrels, 900 kg blocks)
 
-RESET puts the car back on its wheels where it is.
+RESET puts the truck back on its wheels where it is and repairs the body.
 
 The **DATA** overlay shows each tyre's slip (colour) and load (bars), a g-g plot, lateral and
 longitudinal g, rear slip angle, TC/ABS activity and the 0–100 time.
 
 ## The physics
 
-The car is a Jolt `VehicleConstraint` with a `WheeledVehicleController`, stepped at a fixed **120 Hz**.
+The truck is a Jolt `VehicleConstraint` with a `WheeledVehicleController`, stepped at a fixed **120 Hz**.
 All the numbers are in `CAR` at the top of `src/car.js`, in SI units, and are meant to be tweaked.
 
 | System | Model |
 |---|---|
-| Body | 1350 kg rigid body (tub + cabin). Centre of mass is low and slightly forward (~53/47 split). Inertia comes from the shape. |
-| Suspension | Spring-damper per wheel: 1.75/1.9 Hz front/rear, 0.42 damping ratio, 28 cm travel. Front and rear anti-roll bars. |
+| Body | 2200 kg pickup (ladder frame, cab, bed). Centre of mass is low and slightly forward. Inertia comes from the shape. |
+| Suspension | Soft, long-travel springs, 1.1/1.25 Hz front/rear, 41 cm travel, light anti-roll bars, so you can see body roll (~3° in a hard turn) and the wheels articulate over rocks. The visible rig (wishbones, coilovers, tie rods, CV shafts at the front; solid axle, leaf springs and shocks at the rear) follows the real wheel positions every frame. |
 | Tyres | Slip-based curves (longitudinal vs slip ratio, lateral vs slip angle) with a peak and fall-off, similar in shape to Pacejka. Wheel inertia is modelled, so wheels spin up and lock. |
-| Engine | 410 Nm torque curve, 900–7300 rpm, engine inertia and friction. |
-| Drivetrain | Clutch, 6-speed auto box with shift time and latency, 3.73 final drive, rear-wheel drive through a limited-slip diff. |
+| Engine | 620 Nm V8-style torque curve, 700–5800 rpm, engine inertia. |
+| Drivetrain | 6-speed auto, 3.73 final drive, **4WD** (45/55 split) with limited-slip centre, front and rear diffs. |
 | Brakes | Per-axle brake torque (front biased), plus a rear handbrake. |
-| Aero | Quadratic drag (CdA 0.68), downforce at the axles (rear biased), rolling resistance. |
+| Aero | Quadratic drag (CdA 1.6), rolling resistance. |
 | Surfaces | Each zone sets per-wheel grip and rolling drag (tarmac, dirt, ice) through Jolt's friction callback. |
-| Assists (optional) | ABS and traction control work on wheel slip, plus speed-sensitive steering. Turn them off in the menu for raw handling. |
+| Assists (optional) | ABS and traction control work on wheel slip, plus g-limited steering so the truck won't flip at speed. Turn them off in the menu for raw handling. |
 
-Reference numbers from the automated test: 0–100 km/h in **~5.9 s** with assists off and ~6.5 s with
-TC on. On full throttle in 1st gear with assists off, you get wheelspin.
+## Crash deformation (nodes and beams, BeamNG-lite)
+
+BeamNG simulates the whole vehicle, chassis, suspension and tyres included, as thousands of nodes
+and beams at around 2 kHz. That can't run on a phone inside Jolt: Jolt's soft bodies can't be a vehicle
+chassis or drive on wheels. So this is a hybrid (`src/deform.js`):
+
+- **Driving** stays on Jolt's rigid vehicle, so handling stays stable and accurate.
+- **The body** (cab, bed, hood, bumpers) is skinned to a 4×4×13 lattice of nodes (208 nodes) joined by about 2,100 beams
+  (edges, diagonals and longer bending beams). The nodes along the frame rails are pinned to the chassis.
+- Beams are **elasto-plastic**: past 1.5% strain their rest length flows, so dents stay.
+- A Jolt contact listener measures every hit (closing speed, contact point, normal, and the other body's mass).
+  Hard hits push a rounded "punch" into the lattice by a depth that grows with impact energy (~v²),
+  and the truss is solved around it, so the metal crumples and spreads realistically.
+  About 36 km/h makes a small dent, 50 km/h crushes the nose about 30 cm, and 70 km/h folds it.
+- The DATA overlay shows a damage %. RESET repairs it.
+
+What it doesn't do yet: deformation doesn't change the collision shape or the handling (a bent
+axle, broken steering), and parts don't detach. The next steps toward BeamNG would be breakable parts
+(hood, doors, bumpers on Jolt constraints that snap past a force) and damage that feeds back into the
+suspension geometry.
 
 ## Code map
 
 - `src/physics.js`: Jolt world setup and fixed-step loop
-- `src/car.js`: vehicle setup, driver logic, assists, aero, visual model
+- `src/car.js`: vehicle setup, driver logic, assists, aero, crash detection
+- `src/truck.js`: pickup model and the animated suspension rig
+- `src/deform.js`: node-beam crash deformation
 - `src/gridmap.js`: the test world (all zones, the loop and banked-oval meshes, rocks, stairs, jumps)
 - `src/telemetry.js`: DATA overlay
 - `src/input.js`: gyro steering (roll angle from sensor-fused device orientation, with the accelerometer as fallback), touch pedals, keyboard

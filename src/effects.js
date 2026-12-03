@@ -82,7 +82,7 @@ export class Smoke {
     grd.addColorStop(0, 'rgba(255,255,255,1)'); grd.addColorStop(0.5, 'rgba(255,255,255,.45)'); grd.addColorStop(1, 'rgba(255,255,255,0)');
     ctx.fillStyle = grd; ctx.fillRect(0, 0, 64, 64);
     const m = new THREE.PointsMaterial({
-      size: 2.2, map: new THREE.CanvasTexture(c), vertexColors: true, transparent: true, depthWrite: false, sizeAttenuation: true,
+      size: 2.8, map: new THREE.CanvasTexture(c), vertexColors: true, transparent: true, depthWrite: false, sizeAttenuation: true,
     });
     this.points = new THREE.Points(g, m);
     this.points.frustumCulled = false;
@@ -107,7 +107,7 @@ export class Smoke {
       this.vel[k] *= 0.97; this.vel[k + 2] *= 0.97;
       const t = Math.max(0, this.life[i] / this.maxLife[i]);
       this.col[i * 4] = this.rgb[k]; this.col[i * 4 + 1] = this.rgb[k + 1]; this.col[i * 4 + 2] = this.rgb[k + 2];
-      this.col[i * 4 + 3] = t * (1 - t) * 1.6;
+      this.col[i * 4 + 3] = t * (1 - t) * 0.55; // light haze, not a wall of smoke
     }
     this.points.geometry.attributes.position.needsUpdate = true;
     this.points.geometry.attributes.color.needsUpdate = true;

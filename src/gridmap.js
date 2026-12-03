@@ -281,6 +281,11 @@ float gridLine(vec2 p, float spacing, float width) {
       for (let i = 0; i < 5; i++) this.addDynamic(ks, kg, this.mat.concrete, { x: -150 + i * 2.1, y: 0.5, z: -110 }, 900);
     }
 
+    // ---- Crash wall (static concrete) ----
+    this.spot('Crash wall', -200, -50, Math.PI);
+    this.sign('CRASH WALL', -192, -58, 'reset = repair');
+    this.box(16, 2.6, 1.2, -200, 1.3, -130, this.mat.concrete);
+
     this.buildStairs();
     this.buildRocks();
     this.buildJumps();

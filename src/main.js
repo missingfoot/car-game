@@ -110,6 +110,7 @@ function resetCar() {
   if (!car) return;
   const st = car.getState();
   car.placeAt(world.resetPose(st.pos, st.fwd));
+  car.repair(); // like BeamNG: reset also repairs the body
   skids.last = [null, null, null, null];
 }
 $('btnReset').addEventListener('click', resetCar);
@@ -232,7 +233,7 @@ function loop(now) {
   physics.update(dt, (h) => { car.preStep(h); if (window.__game) window.__game.stats.simTime += h; });
   if (window.__game) window.__game.stats.frames++;
   physics.syncDynamic();
-  car.syncVisual();
+  car.syncVisual(dt);
 
   const st = car.getState();
   const tel = car.telemetry();
@@ -249,7 +250,7 @@ function loop(now) {
     const side = tmp.set(1, 0, 0).applyQuaternion(st.quat);
     const rgb = w.surface > 0.5 ? [0.28, 0.2, 0.1] : [0.06, 0.06, 0.06];
     skids.add(i, w.pos, side, k, rgb, CAR.wheelWidth);
-    if (k > 0.25 && Math.random() < k * 0.9) {
+    if (k > 0.4 && Math.random() < k * 0.25) {
       smoke.emit(w.pos, st.vel, w.surface > 0.5 ? [0.55, 0.45, 0.3] : [0.92, 0.92, 0.92], k);
     }
   });
@@ -269,18 +270,18 @@ function loop(now) {
   const speedK = Math.min(st.speed / 50, 1);
   if (camMode === 1) {
     // Bonnet cam
-    const p = new THREE.Vector3(0, 0.95, 0.3).applyQuaternion(st.quat).add(st.pos);
+    const p = new THREE.Vector3(0, 1.75, 0.85).applyQuaternion(st.quat).add(st.pos);
     camera.position.copy(p);
-    camera.lookAt(new THREE.Vector3(0, 0.75, 12).applyQuaternion(st.quat).add(st.pos));
+    camera.lookAt(new THREE.Vector3(0, 1.3, 12).applyQuaternion(st.quat).add(st.pos));
   } else {
     const touching = orbit.pointers.size > 0 || now - orbit.lastTouch < 1500;
     if (!touching) { const k = Math.exp(-dt * 2.5); orbit.yaw *= k; orbit.pitch *= k; }
-    const baseDist = camMode === 0 ? 7.0 + speedK * 1.5 : 11;
-    const baseH = camMode === 0 ? 2.6 : 4.6;
+    const baseDist = camMode === 0 ? 8.5 + speedK * 1.5 : 13;
+    const baseH = camMode === 0 ? 3.3 : 5.2;
     const dist = baseDist * orbit.zoom;
     const pitch = THREE.MathUtils.clamp(Math.atan2(baseH - 0.9, baseDist) + orbit.pitch, -0.05, 1.45);
     const ang = camYaw + orbit.yaw;
-    const center = st.pos.clone().add(new THREE.Vector3(0, 0.9, 0));
+    const center = st.pos.clone().add(new THREE.Vector3(0, 1.0, 0).applyQuaternion(st.quat));
     const target = center.clone().add(new THREE.Vector3(
       -Math.sin(ang) * Math.cos(pitch) * dist, Math.sin(pitch) * dist, -Math.cos(ang) * Math.cos(pitch) * dist));
     target.y = Math.max(target.y, world.heightAt(target.x, target.z) + 0.6);

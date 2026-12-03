@@ -61,8 +61,8 @@ export class Telemetry {
       ctx.fillStyle = w.contact ? `hsl(${120 - k * 120}, 85%, 50%)` : '#555';
       ctx.fillRect(-7, -15, 14, 30);
       ctx.restore();
-      // Load bar (normalised to static corner weight ~3.3 kN)
-      const load = Math.min(2.2, w.load / 3300);
+      // Load bar (normalised to the static corner weight)
+      const load = Math.min(2.2, w.load / (car.mass / 4 * 9.81));
       const bx = x + sx * 16 - (sx < 0 ? 5 : 0);
       ctx.fillStyle = 'rgba(255,255,255,0.15)'; ctx.fillRect(bx, y - 22, 5, 44);
       ctx.fillStyle = '#7fd4ff'; ctx.fillRect(bx, y + 22 - load * 20, 5, load * 20);
@@ -88,7 +88,7 @@ export class Telemetry {
     const rearSlip = (Math.abs(tel.wheels[2].lat) + Math.abs(tel.wheels[3].lat)) / 2 * 57.3;
     ctx.fillText(`rear slip ${rearSlip.toFixed(0)}°`, 12, 264);
     ctx.fillText(`TC ${(car.tc * 100).toFixed(0)}%`, 160, 264);
-    ctx.fillText(`steer ${(car.steerSmoothed * 34).toFixed(0)}°`, 12, 290);
+    ctx.fillText(`damage ${(car.deform.damage() * 100).toFixed(0)}%`, 12, 290);
     ctx.fillText(`ABS ${(car.abs * 100).toFixed(0)}%`, 160, 290);
   }
 }

@@ -1,47 +1,49 @@
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { buildTruck, updateRig } from './truck.js';
+import { NodeBeamBody } from './deform.js';
 import { LAYER_MOVING } from './physics.js';
 
 /**
- * Car parameters. All units SI (kg, m, N, Nm, s). Values are modelled on a
- * ~300 hp front-engine, rear-wheel-drive sports coupe.
+ * Vehicle parameters. All units SI (kg, m, N, Nm, s). Modelled on a lifted, V8, 4x4
+ * full-size pickup with long-travel suspension.
  */
 export const CAR = {
-  mass: 1350,
-  bodyHalf: { x: 0.9, y: 0.28, z: 2.2 },
-  comOffset: { x: 0, y: -0.2, z: 0.16 },   // shift CoM low and slightly forward (front engine, ~53/47)
+  mass: 2200,
+  comOffset: { x: 0, y: -0.6, z: 0.07 },    // CoM ~0.8 m above ground (heavy frame, engine, axles), slightly forward
 
-  wheelRadius: 0.33,
-  wheelWidth: 0.245,
-  wheelInertia: 1.2,                        // kg·m² (wheel + tyre + brake disc)
-  frontZ: 1.36, rearZ: -1.26,               // 2.62 m wheelbase
-  trackHalf: 0.79,                          // 1.58 m track
-  attachY: 0.12,
-  suspMin: 0.10, suspMax: 0.38,
-  springFreqFront: 1.75, springFreqRear: 1.9, // Hz (sporty road car)
-  damping: 0.42,                            // fraction of critical
-  antiRollFront: 22000, antiRollRear: 11000, // N/m
-  maxSteerDeg: 34,
+  wheelRadius: 0.45,                        // 35" tyres
+  wheelWidth: 0.32,
+  wheelInertia: 3.4,                        // kg·m² (heavy wheel + tyre)
+  frontZ: 1.7, rearZ: -1.7,                 // 3.4 m wheelbase
+  trackHalf: 0.88,                          // 1.76 m track
+  attachY: 0.3,
+  suspMin: 0.25, suspMax: 0.66,             // 41 cm of wheel travel
+  springFreqFront: 1.1, springFreqRear: 1.25, // Hz (soft truck springs, stiffer rear for load)
+  damping: 0.33,
+  antiRollFront: 900, antiRollRear: 700, // N/m (soft: lets you see the body roll)
+  maxSteerDeg: 36,
 
-  brakeFront: 2500, brakeRear: 1400, handBrake: 3800, // Nm per wheel
+  brakeFront: 3600, brakeRear: 2400, handBrake: 5000, // Nm per wheel
 
-  // Tyre model (Jolt uses piece-wise linear curves; peaks + fall-off approximate Pacejka)
-  longFriction: [[0, 0], [0.03, 0.75], [0.08, 1.15], [0.12, 1.12], [0.25, 0.98], [0.5, 0.88], [1, 0.82]],
-  latFriction: [[0, 0], [2, 0.62], [5, 1.08], [8, 1.16], [12, 1.08], [20, 0.95], [40, 0.85], [90, 0.78]],
+  // All-terrain tyres: a little less peak grip than road tyres, softer fall-off
+  longFriction: [[0, 0], [0.04, 0.7], [0.1, 1.05], [0.2, 1.0], [0.5, 0.9], [1, 0.85]],
+  latFriction: [[0, 0], [3, 0.65], [7, 0.98], [10, 1.02], [15, 0.96], [30, 0.86], [90, 0.78]],
 
-  engineMaxTorque: 410,
-  engineMinRPM: 900, engineMaxRPM: 7300,
-  torqueCurve: [[0, 0.55], [0.2, 0.78], [0.45, 0.95], [0.65, 1.0], [0.85, 0.93], [1, 0.78]],
-  engineInertia: 0.22,
-  gears: [3.55, 2.21, 1.52, 1.17, 0.94, 0.79],
-  reverse: [-3.3],
+  engineMaxTorque: 620,                     // 6.2 L V8
+  engineMinRPM: 700, engineMaxRPM: 5800,
+  torqueCurve: [[0, 0.7], [0.25, 0.92], [0.45, 1.0], [0.7, 0.95], [1, 0.78]],
+  engineInertia: 0.4,
+  gears: [4.17, 2.34, 1.52, 1.14, 0.87, 0.69],
+  reverse: [-3.4],
   finalDrive: 3.73,
-  shiftUp: 6800, shiftDown: 3000,
-  lsd: 1.35,                                // limited slip ratio (1 = locked, big = open)
+  shiftUp: 5200, shiftDown: 2000,
+  lsd: 1.4,                                 // limited slip in each axle diff
+  frontTorque: 0.45,                        // 4x4 torque split front / rear
+  centreLsd: 1.3,                           // limited slip between the axles
 
-  cdA: 0.68,                                // drag coefficient × frontal area
-  clA: 0.55,                                // lift (downforce) coefficient × area
-  rollingResistance: 0.013,
+  cdA: 1.6,                                 // brick-shaped truck
+  clA: 0,
+  rollingResistance: 0.016,
 };
 
 const RHO = 1.225;
@@ -53,6 +55,7 @@ export class Car {
     this.world = world;
     this.Jolt = physics.Jolt;
 
+    this.mass = CAR.mass;
     this.input = { throttle: 0, brake: 0, handbrake: 0, steer: 0 };
     this.assists = true;
     this.steerSmoothed = 0;
@@ -65,6 +68,7 @@ export class Car {
 
     this.buildPhysics();
     this.buildVisual();
+    this.buildContactListener();
     this.respawn(0);
   }
 
@@ -72,13 +76,12 @@ export class Car {
   buildPhysics() {
     const J = this.Jolt, C = CAR, ph = this.physics;
 
-    // Body: lower tub + cabin, CoM shifted down/forward
+    // Collision: frame + body + cab boxes; CoM moved down to where the mass really is
     const compound = new J.StaticCompoundShapeSettings();
-    // Collision tub sits a little higher than the visual body (underbody clearance at full bump)
-    compound.AddShape(new J.Vec3(0, 0.07, 0), J.Quat.prototype.sIdentity(),
-      new J.BoxShapeSettings(new J.Vec3(C.bodyHalf.x, C.bodyHalf.y - 0.07, C.bodyHalf.z - 0.05), 0.08), 0);
-    compound.AddShape(new J.Vec3(0, 0.5, -0.35), J.Quat.prototype.sIdentity(),
-      new J.BoxShapeSettings(new J.Vec3(0.72, 0.22, 1.0), 0.08), 0);
+    const I = J.Quat.prototype.sIdentity();
+    compound.AddShape(new J.Vec3(0, 0.22, 0), I, new J.BoxShapeSettings(new J.Vec3(0.5, 0.1, 2.6), 0.05), 0);
+    compound.AddShape(new J.Vec3(0, 0.72, 0), I, new J.BoxShapeSettings(new J.Vec3(1.0, 0.28, 2.85), 0.06), 0);
+    compound.AddShape(new J.Vec3(0, 1.28, 0.4), I, new J.BoxShapeSettings(new J.Vec3(0.92, 0.27, 0.78), 0.06), 0);
     const shape = new J.OffsetCenterOfMassShapeSettings(
       new J.Vec3(C.comOffset.x, C.comOffset.y, C.comOffset.z), compound);
 
@@ -136,13 +139,17 @@ export class Car {
     tr.mSwitchLatency = 0.4;
     tr.mClutchStrength = 12;
 
+    // 4x4: front + rear limited-slip diffs, torque split through a limited-slip centre diff
     cs.mDifferentials.clear();
-    const rear = new J.VehicleDifferentialSettings();
-    rear.mLeftWheel = 2; rear.mRightWheel = 3;
-    rear.mDifferentialRatio = C.finalDrive;
-    rear.mLimitedSlipRatio = C.lsd;
-    rear.mEngineTorqueRatio = 1;
-    cs.mDifferentials.push_back(rear);
+    for (const [l, r, share] of [[0, 1, C.frontTorque], [2, 3, 1 - C.frontTorque]]) {
+      const d = new J.VehicleDifferentialSettings();
+      d.mLeftWheel = l; d.mRightWheel = r;
+      d.mDifferentialRatio = C.finalDrive;
+      d.mLimitedSlipRatio = C.lsd;
+      d.mEngineTorqueRatio = share;
+      cs.mDifferentials.push_back(d);
+    }
+    cs.mDifferentialLimitedSlipRatio = C.centreLsd;
     vs.mController = cs;
 
     vs.mAntiRollBars.clear();
@@ -178,71 +185,79 @@ export class Car {
     const g = new THREE.Group();
     this.group = g;
     this.scene.add(g);
+    const t = buildTruck(g, CAR);
+    this.wheelMeshes = t.wheels;
+    this.rig = t.rig;
+    this.tailMat = t.mat.tail;
 
-    const paint = new THREE.MeshPhysicalMaterial({ color: 0xd8261c, metalness: 0.4, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.08 });
-    const black = new THREE.MeshStandardMaterial({ color: 0x111214, roughness: 0.6 });
-    const glass = new THREE.MeshPhysicalMaterial({ color: 0x0b1118, metalness: 0.2, roughness: 0.05, clearcoat: 1 });
-
-    // Side profile (z forward, y up), extruded across the width
-    const prof = [
-      [-2.22, -0.26], [2.2, -0.26], [2.27, 0.02], [2.1, 0.2], [0.85, 0.34],
-      [-1.6, 0.36], [-2.2, 0.32], [-2.27, 0.02],
-    ];
-    const extrudeAcross = (pts, width, bevel) => {
-      const s = new THREE.Shape(pts.map(([z, y]) => new THREE.Vector2(z, y)));
-      const geo = new THREE.ExtrudeGeometry(s, { depth: width - bevel * 2, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 3, curveSegments: 4 });
-      geo.rotateY(-Math.PI / 2);
-      geo.translate((width - bevel * 2) / 2, 0, 0);
-      return geo;
-    };
-    const bodyMesh = new THREE.Mesh(extrudeAcross(prof, 1.82, 0.08), paint);
-    const cabin = new THREE.Mesh(extrudeAcross([[0.9, 0.33], [-0.05, 0.76], [-0.85, 0.78], [-1.65, 0.36]], 1.5, 0.06), glass);
-    const roof = new THREE.Mesh(new RoundedBoxGeometry(1.44, 0.06, 0.9, 2, 0.03), paint);
-    roof.position.set(0, 0.8, -0.43);
-    const pillarL = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.42, 0.08), paint);
-    // Bumpers / splitter / skirts
-    const splitter = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.05, 0.3), black); splitter.position.set(0, -0.26, 2.1);
-    const diffuser = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.12, 0.25), black); diffuser.position.set(0, -0.2, -2.15);
-    const wing = new THREE.Mesh(new RoundedBoxGeometry(1.6, 0.04, 0.32, 2, 0.02), black); wing.position.set(0, 0.55, -2.0);
-    const wingL = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.2, 0.12), black); wingL.position.set(0.6, 0.44, -2.0);
-    const wingR = wingL.clone(); wingR.position.x = -0.6;
-    void pillarL;
-
-    // Lights
-    this.headMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff2d0, emissiveIntensity: 1.5 });
-    this.tailMat = new THREE.MeshStandardMaterial({ color: 0x550000, emissive: 0xff1a10, emissiveIntensity: 0.6 });
-    const headGeo = new RoundedBoxGeometry(0.42, 0.09, 0.08, 2, 0.03);
-    const tailGeo = new RoundedBoxGeometry(0.5, 0.08, 0.06, 2, 0.03);
-    for (const sx of [-1, 1]) {
-      const h = new THREE.Mesh(headGeo, this.headMat); h.position.set(sx * 0.6, 0.14, 2.18); h.rotation.x = -0.35; g.add(h);
-      const t = new THREE.Mesh(tailGeo, this.tailMat); t.position.set(sx * 0.58, 0.2, -2.25); g.add(t);
-    }
-    [bodyMesh, cabin, roof, splitter, diffuser, wing, wingL, wingR].forEach(m => { m.castShadow = true; g.add(m); });
-
-    // Wheels: built along Y axle to match GetWheelLocalTransform(right=(0,1,0), up=(1,0,0))
-    const tyreGeo = new THREE.CylinderGeometry(CAR.wheelRadius, CAR.wheelRadius, CAR.wheelWidth, 28, 1);
-    const tyreMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.95 });
-    const rimMat = new THREE.MeshStandardMaterial({ color: 0xc8ccd2, metalness: 0.9, roughness: 0.25 });
-    const rimGeo = new THREE.CylinderGeometry(0.23, 0.23, CAR.wheelWidth + 0.01, 24, 1, true);
-    const hubGeo = new THREE.CylinderGeometry(0.06, 0.06, CAR.wheelWidth + 0.02, 12);
-    const spokeGeo = new THREE.BoxGeometry(0.05, CAR.wheelWidth + 0.015, 0.42);
-    const caliperMat = new THREE.MeshStandardMaterial({ color: 0xf2c014, roughness: 0.5 });
-    this.wheelMeshes = [];
-    for (let i = 0; i < 4; i++) {
-      const w = new THREE.Group();
-      const tyre = new THREE.Mesh(tyreGeo, tyreMat); tyre.castShadow = true; w.add(tyre);
-      w.add(new THREE.Mesh(rimGeo, rimMat));
-      w.add(new THREE.Mesh(hubGeo, rimMat));
-      for (let s = 0; s < 5; s++) {
-        const sp = new THREE.Mesh(spokeGeo, rimMat); sp.rotation.y = s * Math.PI / 5; w.add(sp);
-      }
-      g.add(w);
-      // Calipers don't spin: separate object updated with the wheel's position + steer only
-      const cal = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.1, 0.2), caliperMat);
-      g.add(cal);
-      this.wheelMeshes.push({ w, cal });
-    }
+    // Node-beam crash body enclosing the body panels; nodes on the frame rails are pinned
+    this.deform = new NodeBeamBody({
+      min: new THREE.Vector3(-1.1, 0.4, -3.0), max: new THREE.Vector3(1.1, 1.62, 3.0),
+      dims: [4, 4, 13],
+      fixed: (x, y) => y < 0.45 && Math.abs(x) < 0.5,
+    });
+    t.body.forEach(m => this.deform.bind(m));
+    this.wheelLocal = [0, 1, 2, 3].map(() => new THREE.Vector3());
   }
+
+  /** Crash detection: Jolt tells us about new contacts on the truck body. */
+  buildContactListener() {
+    const J = this.Jolt;
+    const L = new J.ContactListenerJS();
+    this.impacts = [];
+    const myIndex = this.bodyID.GetIndexAndSequenceNumber();
+    const pointVel = (b, p) => {
+      const v = b.GetLinearVelocity(), w = b.GetAngularVelocity(), c = b.GetCenterOfMassPosition();
+      const rx = p.x - c.GetX(), ry = p.y - c.GetY(), rz = p.z - c.GetZ();
+      const wx = w.GetX(), wy = w.GetY(), wz = w.GetZ();
+      return new THREE.Vector3(v.GetX() + wy * rz - wz * ry, v.GetY() + wz * rx - wx * rz, v.GetZ() + wx * ry - wy * rx);
+    };
+    L.OnContactValidate = () => J.ValidateResult_AcceptAllContactsForThisBodyPair;
+    L.OnContactPersisted = () => {};
+    L.OnContactRemoved = () => {};
+    L.OnContactAdded = (b1p, b2p, manp) => {
+      const b1 = J.wrapPointer(b1p, J.Body), b2 = J.wrapPointer(b2p, J.Body);
+      const id1 = b1.GetID().GetIndexAndSequenceNumber(), id2 = b2.GetID().GetIndexAndSequenceNumber();
+      if (id1 !== myIndex && id2 !== myIndex) return;
+      const me = id1 === myIndex ? b1 : b2, other = me === b1 ? b2 : b1;
+      const man = J.wrapPointer(manp, J.ContactManifold);
+      const cp = man.GetWorldSpaceContactPointOn1(0);
+      const p = new THREE.Vector3(cp.GetX(), cp.GetY(), cp.GetZ());
+      const nn = man.mWorldSpaceNormal;
+      const n = new THREE.Vector3(nn.GetX(), nn.GetY(), nn.GetZ());
+      if (me === b2) n.negate(); // n now points from the truck towards the other body
+      const closing = pointVel(me, p).sub(pointVel(other, p)).dot(n);
+      // Light objects barely dent a 2.2 t truck: scale by the mass ratio
+      let k = 1;
+      if (!other.IsStatic()) {
+        const im = other.GetMotionProperties().GetInverseMass();
+        const mo = im > 0 ? 1 / im : 1e6;
+        k = Math.min(1, 2 * mo / (mo + CAR.mass));
+      }
+      const speed = closing * k;
+      if (speed > 3) this.impacts.push({ p, n, speed });
+    };
+    this.physics.system.SetContactListener(L);
+    this.contactListener = L;
+  }
+
+  processImpacts() {
+    if (!this.impacts.length) return;
+    const p = this.body.GetPosition(), r = this.body.GetRotation();
+    const inv = new THREE.Quaternion(r.GetX(), r.GetY(), r.GetZ(), r.GetW()).invert();
+    const origin = new THREE.Vector3(p.GetX(), p.GetY(), p.GetZ());
+    // Merge impacts from the same frame: keep the strongest few
+    this.impacts.sort((x, y) => y.speed - x.speed);
+    for (const im of this.impacts.slice(0, 2)) {
+      const lp = im.p.clone().sub(origin).applyQuaternion(inv);
+      const dir = im.n.clone().negate().applyQuaternion(inv); // push into the body
+      this.deform.impact(lp, dir, im.speed - 2.5);
+      this.lastImpact = im.speed;
+    }
+    this.impacts.length = 0;
+  }
+
+  repair() { this.deform.reset(); }
 
   // ------------------------------------------------------------------------
   respawn(trackIndex) { this.placeAt(this.world.spawnAt(trackIndex)); }
@@ -335,8 +350,14 @@ export class Car {
     } else { this.tc = 1; this.abs = 1; }
 
     // ---- Steering: rate-limited, speed-sensitive (like a real rack + driver) ----
-    const speedScale = this.assists ? 1 / (1 + Math.abs(v) / 22) : 1 / (1 + Math.abs(v) / 45);
-    const target = THREE.MathUtils.clamp(inp.steer, -1, 1) * Math.max(speedScale, 0.18);
+    // With assists on, limit the steering angle so the demanded cornering stays below ~0.8 g
+    // (a tall truck tips before its tyres let go). Assists off: raw steering, you can roll it.
+    const maxSteer = THREE.MathUtils.degToRad(C.maxSteerDeg);
+    const v2 = Math.max(v * v, 1);
+    const speedScale = this.assists
+      ? Math.min(1, Math.atan((C.frontZ - C.rearZ) * 0.8 * 9.81 / v2) / maxSteer)
+      : 1 / (1 + Math.abs(v) / 45);
+    const target = THREE.MathUtils.clamp(inp.steer, -1, 1) * (this.assists ? speedScale : Math.max(speedScale, 0.18));
     const rate = 4.5 * dt;
     this.steerSmoothed += THREE.MathUtils.clamp(target - this.steerSmoothed, -rate, rate);
 
@@ -368,7 +389,9 @@ export class Car {
 
   // ------------------------------------------------------------------------
   /** Sync visuals with physics (once per rendered frame). */
-  syncVisual() {
+  syncVisual(dt = 1 / 60) {
+    this.processImpacts();
+    this.deform.update(dt);
     const p = this.body.GetPosition(), r = this.body.GetRotation();
     this.group.position.set(p.GetX(), p.GetY(), p.GetZ());
     this.group.quaternion.set(r.GetX(), r.GetY(), r.GetZ(), r.GetW());
@@ -376,14 +399,12 @@ export class Car {
     for (let i = 0; i < 4; i++) {
       const m = this.constraint.GetWheelLocalTransform(i, this.wheelRight, this.wheelUp);
       const t = m.GetTranslation(), q = m.GetQuaternion();
-      const { w, cal } = this.wheelMeshes[i];
+      const w = this.wheelMeshes[i];
       w.position.set(t.GetX(), t.GetY(), t.GetZ());
       w.quaternion.set(q.GetX(), q.GetY(), q.GetZ(), q.GetW());
-      const steer = this.wheels[i].GetSteerAngle();
-      const side = i % 2 === 0 ? 1 : -1;
-      cal.position.set(t.GetX() - side * 0.06, t.GetY() + 0.08, t.GetZ() + (i < 2 ? -0.12 : 0.12));
-      cal.rotation.set(0, steer, 0);
+      this.wheelLocal[i].copy(w.position);
     }
+    updateRig(this.rig, this.wheelLocal, this.wheels[0].GetSteerAngle(), CAR);
     const braking = this.controller.GetBrakeInput() > 0 || this.input.handbrake > 0;
     this.tailMat.emissiveIntensity = braking ? 3.5 : 0.6;
   }
