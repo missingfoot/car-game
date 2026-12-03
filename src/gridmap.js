@@ -28,6 +28,9 @@ export class GridMap {
       loop: new THREE.MeshStandardMaterial({ color: 0x8fa3b8, roughness: 0.6, metalness: 0.2, side: THREE.DoubleSide }),
       bank: new THREE.MeshStandardMaterial({ color: 0x7c8086, roughness: 0.9, side: THREE.DoubleSide }),
       white: new THREE.MeshBasicMaterial({ color: 0xffffff }),
+      rock: new THREE.MeshStandardMaterial({ color: 0xb0aaa0, roughness: 0.95, flatShading: true }),
+      rockDark: new THREE.MeshStandardMaterial({ color: 0x8c867d, roughness: 0.95, flatShading: true }),
+      step: new THREE.MeshStandardMaterial({ color: 0xc9c3b8, roughness: 0.85 }),
     };
 
     this.buildGround();
@@ -278,10 +281,130 @@ float gridLine(vec2 p, float spacing, float width) {
       for (let i = 0; i < 5; i++) this.addDynamic(ks, kg, this.mat.concrete, { x: -150 + i * 2.1, y: 0.5, z: -110 }, 900);
     }
 
+    this.buildStairs();
+    this.buildRocks();
+    this.buildJumps();
+
     // ---- Banked oval (30° bank, inner radius 80 m) ----
     this.spot('Banked oval', 0, -255, Math.PI / 2);
     this.sign('BANKED OVAL', 0, -245, '30° banking');
     this.buildBank(0, -330, 80, 16, 30);
+  }
+
+  // ------------------------------------------------------------ stairs
+  buildStairs() {
+    this.spot('Stairs', -245, 25, 0);
+    this.sign('STAIRS', -232.5, 36, '10 · 18 · 25 · 35 cm');
+    // [x, step height, tread, steps]
+    [[-225, 0.10, 0.8, 8], [-240, 0.18, 0.9, 8], [-255, 0.25, 1.1, 7], [-270, 0.35, 2.6, 5]].forEach(([x, h, tread, n], si) => {
+      const w = 7, z0 = 45, landing = 6;
+      const mat = si % 2 ? this.mat.step : this.mat.concrete;
+      for (let k = 1; k <= n; k++) {
+        const hk = k * h;
+        this.box(w, hk, tread, x, hk / 2, z0 + (k - 0.5) * tread, mat);                          // up
+        this.box(w, hk, tread, x, hk / 2, z0 + n * tread * 2 + landing - (k - 0.5) * tread, mat); // down
+      }
+      const top = (n + 1) * h; // landing is one step higher than the last step
+      this.box(w, top, landing, x, top / 2, z0 + n * tread + landing / 2, this.mat.yellow);
+    });
+  }
+
+  // ------------------------------------------------------------- rocks
+  rockPoints(r, rand) {
+    const pts = [], n = 16;
+    const sy = 0.55 + rand() * 0.35, sx = 0.8 + rand() * 0.4;
+    for (let i = 0; i < n; i++) {
+      const u = rand() * 2 - 1, a = rand() * Math.PI * 2, q = Math.sqrt(1 - u * u);
+      const k = r * (0.75 + rand() * 0.35);
+      pts.push(new THREE.Vector3(Math.cos(a) * q * k * sx, u * k * sy, Math.sin(a) * q * k));
+    }
+    return pts;
+  }
+  rock(x, y, z, r, rand, dynamic = false) {
+    const J = this.J;
+    const pts = this.rockPoints(r, rand);
+    const hs = new J.ConvexHullShapeSettings();
+    pts.forEach(p => hs.mPoints.push_back(new J.Vec3(p.x, p.y, p.z)));
+    hs.mMaxConvexRadius = Math.min(0.05, r * 0.1);
+    const geo = new ConvexGeometry(pts);
+    const quat = new THREE.Quaternion().setFromEuler(new THREE.Euler(rand() * 0.4, rand() * Math.PI * 2, rand() * 0.4));
+    const mat = rand() < 0.5 ? this.mat.rock : this.mat.rockDark;
+    if (dynamic) {
+      const vol = 4 / 3 * Math.PI * r * r * r * 0.55;
+      return this.addDynamic(hs, geo, mat, { x, y, z }, Math.max(8, vol * 2600), quat, 0.9);
+    }
+    return this.addStatic(hs, geo, mat, { x, y, z }, quat, { friction: 0.9 });
+  }
+  buildRocks() {
+    let seed = 7;
+    const rand = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    this.spot('Rock garden', 280, 5, 0);
+    this.sign('ROCK GARDEN', 266, 16, 'crawl it slowly');
+    this.paint(80, 110, 280, 75, 0x7d6a52);
+    this.patches.push({ x0: 240, x1: 320, z0: 20, z1: 130, grip: 0.8, drag: 0.02, dirt: 1 });
+    // Scattered half-buried rocks, getting bigger the further in you go
+    for (let i = 0; i < 240; i++) {
+      const x = 242 + rand() * 76, z = 24 + rand() * 102;
+      const r = 0.18 + rand() * (0.3 + (z - 24) / 102 * 0.8);
+      this.rock(x, r * (0.05 + rand() * 0.3), z, r, rand);
+    }
+    // Boulders
+    for (let i = 0; i < 10; i++) this.rock(250 + rand() * 60, 0.4, 60 + rand() * 65, 1.4 + rand() * 1.2, rand);
+    // Loose rocks you can push around
+    for (let i = 0; i < 25; i++) {
+      const r = 0.15 + rand() * 0.22;
+      this.rock(244 + rand() * 30, r + 0.05, 22 + rand() * 20, r, rand, true);
+    }
+  }
+
+  // ------------------------------------------------------------- jumps
+  buildJumps() {
+    const P = (x, y, z) => new THREE.Vector3(x, y, z);
+    const z0 = -200;
+    this.spot('Jump park', -260, z0 - 40, 0);
+    this.sign('JUMP PARK', -255.5, z0 - 28);
+
+    // 1) Gap jump: 15° kicker, landing slope 16 m later
+    {
+      const x = -230, w = 7, len = 8, a = 15;
+      this.ramp(x, z0, len, w, a);
+      const h = Math.sin(deg(a)) * len, zl = z0 + len / 2 + 16, run = h / Math.tan(deg(12));
+      const pts = [];
+      for (const xx of [x - w / 2, x + w / 2]) pts.push(P(xx, 0, zl - 3), P(xx, h, zl), P(xx, h, zl + 2), P(xx, 0, zl + 2 + run));
+      this.hull(pts, this.mat.ramp);
+      this.sign('GAP 16 m', x + 4.8, z0 - 12, '65–80 km/h');
+    }
+    // 2) Tabletop
+    this.tabletop(-247, z0, 7, 1.6, 15, 16);
+    this.sign('TABLETOP', -247 + 4.8, z0 - 12);
+    // 3) Big kicker
+    this.ramp(-264, z0, 11, 7, 21);
+    this.sign('BIG KICKER', -264 + 4.8, z0 - 12, '21°, 4 m');
+    // 4) Two-wheel ramp: a narrow ramp under the left wheels only
+    {
+      const a = deg(7.5), len = 5.5, w = 1.3, thick = 0.4, x = -280 + 0.8;
+      const quat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-a, 0, 0, 'YXZ'));
+      const J = this.J;
+      this.addStatic(new J.BoxShapeSettings(new J.Vec3(w / 2, thick / 2, len / 2), 0.05),
+        new THREE.BoxGeometry(w, thick, len), this.mat.ramp, { x, y: Math.sin(a) * len / 2 - thick / 2 * Math.cos(a), z: z0 }, quat);
+      this.paint(0.2, 30, -280, z0 - 15, 0xffffff);
+      this.sign('TWO WHEELS', -280 + 5.5, z0 - 12, 'centre on the line, 30–50 km/h');
+    }
+    // 5) Steep loading ramps onto a platform, then drop off
+    {
+      const x = -297, h = 1.5, a = 28, run = h / Math.tan(deg(a));
+      const pts = [];
+      for (const xx of [x - 3.5, x + 3.5]) pts.push(P(xx, 0, z0 - run), P(xx, h, z0), P(xx, h, z0 + 12), P(xx, 0, z0 + 12));
+      this.hull(pts, this.mat.concrete);
+      this.sign('PLATFORM', -297 - 5.5, z0 - 14, '28° up, 1.5 m drop');
+    }
+  }
+
+  tabletop(x, z0, w, h, angleDeg, top) {
+    const P = (x, y, z) => new THREE.Vector3(x, y, z);
+    const run = h / Math.tan(deg(angleDeg)), pts = [];
+    for (const xx of [x - w / 2, x + w / 2]) pts.push(P(xx, 0, z0), P(xx, h, z0 + run), P(xx, h, z0 + run + top), P(xx, 0, z0 + 2 * run + top));
+    this.hull(pts, this.mat.ramp);
   }
 
   ramp(x, z, len, w, angleDeg) {

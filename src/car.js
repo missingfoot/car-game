@@ -337,7 +337,7 @@ export class Car {
     // ---- Steering: rate-limited, speed-sensitive (like a real rack + driver) ----
     const speedScale = this.assists ? 1 / (1 + Math.abs(v) / 22) : 1 / (1 + Math.abs(v) / 45);
     const target = THREE.MathUtils.clamp(inp.steer, -1, 1) * Math.max(speedScale, 0.18);
-    const rate = 3.2 * dt;
+    const rate = 4.5 * dt;
     this.steerSmoothed += THREE.MathUtils.clamp(target - this.steerSmoothed, -rate, rate);
 
     this.controller.SetDriverInput(forward, this.steerSmoothed, brake, inp.handbrake);

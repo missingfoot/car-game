@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { Physics } from './physics.js';
-import { World } from './world.js';
 import { GridMap } from './gridmap.js';
 import { Telemetry } from './telemetry.js';
 import { Car, CAR } from './car.js';
@@ -83,17 +82,13 @@ let flippedTime = 0;
 // Touch camera: drag = orbit around the car, pinch = zoom. Springs back behind the car.
 const orbit = { yaw: 0, pitch: 0, zoom: 1, lastTouch: -1e9, pointers: new Map(), pinchDist: 0 };
 
-const lap = { start: 0, best: Infinity, cp1: false, cp2: false, lastIdx: 0, running: false };
 
 const settings = JSON.parse(localStorage.getItem('gyrodrift.settings') || '{}');
-const mapSel = $('mapSel');
-mapSel.value = new URLSearchParams(location.search).get('map') || settings.map || 'circuit';
 const sens = $('sens'), invert = $('invert'), assists = $('assists'), sound = $('sound');
-if (settings.sens) sens.value = settings.sens;
+if (settings.sens && settings.sens <= 20) sens.value = settings.sens; // ignore old (less sensitive) scale
 invert.checked = !!settings.invert;
 if (settings.assists !== undefined) assists.checked = settings.assists;
 if (settings.sound !== undefined) sound.checked = settings.sound;
-if (settings.best) lap.best = settings.best;
 function applySettings() {
   input.sensitivity = +sens.value;
   input.invert = invert.checked;
@@ -101,16 +96,11 @@ function applySettings() {
   if (car) car.assists = assists.checked;
   $('sensVal').textContent = `${sens.value}°`;
   localStorage.setItem('gyrodrift.settings', JSON.stringify({
-    map: mapSel.value, sens: +sens.value, invert: invert.checked, assists: assists.checked, sound: sound.checked,
-    best: Number.isFinite(lap.best) ? lap.best : undefined,
+    sens: +sens.value, invert: invert.checked, assists: assists.checked, sound: sound.checked,
   }));
 }
 [sens, invert, assists, sound].forEach(el => el.addEventListener('input', applySettings));
 applySettings();
-mapSel.addEventListener('change', () => {
-  applySettings();
-  const u = new URL(location.href); u.searchParams.delete('map'); location.replace(u); // rebuild the world cleanly
-});
 
 input.bindPedal($('btnGas'), 'gas');
 input.bindPedal($('btnBrake'), 'brake');
@@ -177,7 +167,6 @@ $('btnStart').addEventListener('click', async () => {
   $('menu').classList.add('hidden');
   $('hud').classList.remove('hidden');
   running = true;
-  if (!lap.running) { lap.running = true; lap.start = performance.now(); }
 });
 
 function buildTeleports() {
@@ -201,16 +190,14 @@ function buildTeleports() {
 // ---------------------------------------------------------------------------
 async function boot() {
   physics = await Physics.create();
-  world = mapSel.value === 'grid' ? new GridMap(scene, physics) : new World(scene, physics);
-  if (world.spots) buildTeleports();
-  if (!world.track) $('lap').classList.add('hidden');
-  if (mapSel.value === 'grid') { scene.fog.near = 250; scene.fog.far = 900; }
+  world = new GridMap(scene, physics);
+  buildTeleports();
+  scene.fog.near = 250; scene.fog.far = 900;
   car = new Car(scene, physics, world);
   car.assists = assists.checked;
   skids = new SkidMarks(scene);
   smoke = new Smoke(scene);
   telemetry = new Telemetry($('telemetry'));
-  if (mapSel.value === 'grid') telemetry.toggle(true);
 
   const s = car.getState();
   camPos.copy(s.pos).add(new THREE.Vector3(0, 3, -8).applyQuaternion(s.quat));
@@ -229,11 +216,6 @@ boot().catch(err => { console.error(err); $('loading').textContent = 'Failed to 
 // ---------------------------------------------------------------------------
 let last = performance.now();
 const tmp = new THREE.Vector3();
-const fmt = (ms) => {
-  if (!Number.isFinite(ms)) return '--:--.--';
-  const s = ms / 1000; const m = Math.floor(s / 60);
-  return `${m}:${(s % 60).toFixed(2).padStart(5, '0')}`;
-};
 
 function loop(now) {
   requestAnimationFrame(loop);
@@ -279,22 +261,6 @@ function loop(now) {
   if (st.up.y < 0.2 && st.speed < 2) { flippedTime += dt; if (flippedTime > 2.5) { resetCar(); flippedTime = 0; } }
   else flippedTime = 0;
 
-  // ---- Lap timing ----
-  const idx = world.trackIndexAt(st.pos.x, st.pos.z);
-  if (idx >= 0 && running) {
-    const n = world.trackLength;
-    if (Math.abs(idx - n / 3) < 30) lap.cp1 = true;
-    if (lap.cp1 && Math.abs(idx - 2 * n / 3) < 30) lap.cp2 = true;
-    if (lap.lastIdx > n - 40 && idx < 40) {
-      if (lap.cp1 && lap.cp2) {
-        const t = now - lap.start;
-        if (t < lap.best) { lap.best = t; applySettings(); }
-      }
-      lap.start = now; lap.cp1 = lap.cp2 = false;
-    }
-    lap.lastIdx = idx;
-  }
-
   // ---- Camera ----
   const yaw = Math.atan2(st.fwd.x, st.fwd.z);
   let dy = yaw - camYaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
@@ -338,8 +304,6 @@ function loop(now) {
     $('gear').textContent = gear < 0 ? 'R' : gear === 0 ? 'N' : gear;
     $('rpmFill').style.width = `${THREE.MathUtils.clamp(tel.rpm / CAR.engineMaxRPM, 0, 1) * 100}%`;
     $('steerDot').style.left = `${50 + car.steerSmoothed * 50}%`;
-    $('lapTime').textContent = fmt(now - lap.start);
-    $('bestTime').textContent = fmt(lap.best);
   }
 
   renderer.render(scene, camera);

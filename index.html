@@ -16,10 +16,7 @@
   <!-- HUD -->
   <div id="hud" class="hidden">
     <div id="topbar">
-      <div id="lap">
-        <div><span class="lbl">LAP</span> <span id="lapTime">0:00.00</span></div>
-        <div><span class="lbl">BEST</span> <span id="bestTime">--:--.--</span></div>
-      </div>
+      <div></div>
       <div id="topBtns">
         <button id="btnData" class="small">DATA</button>
         <button id="btnCam" class="small">CAM</button>
@@ -48,14 +45,13 @@
   <div id="menu">
     <div class="panel">
       <h1>GYRO DRIFT</h1>
-      <p class="sub">Hold your phone like a steering wheel. Tilt to steer.</p>
+      <p class="sub">Hold your phone like a steering wheel. Tiny tilts steer.</p>
       <div id="loading">Loading physics…</div>
       <button id="btnStart" class="big hidden">DRIVE</button>
       <div id="teleports" class="hidden"><div class="lbl">Teleport to</div></div>
 
       <div class="settings">
-        <label>Map <select id="mapSel"><option value="circuit">Circuit</option><option value="grid">Grid map (test area)</option></select></label>
-        <label>Steering sensitivity <input id="sens" type="range" min="15" max="60" value="30" /><span id="sensVal">30°</span></label>
+        <label>Tilt for full lock <input id="sens" type="range" min="2" max="20" step="0.5" value="6" /><span id="sensVal">6°</span></label>
         <label><input id="invert" type="checkbox" /> Invert gyro</label>
         <label><input id="assists" type="checkbox" checked /> Driver assists (ABS, traction control, steering aid)</label>
         <label><input id="sound" type="checkbox" checked /> Sound</label>
