@@ -84,6 +84,7 @@ float gridLine(vec2 p, float spacing, float width) {
     };
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rotateX(-Math.PI / 2), mat);
     ground.receiveShadow = true;
+    ground.renderOrder = -1000; // ground first, then the painted decals on top of it
     this.scene.add(ground);
   }
 
@@ -146,12 +147,26 @@ float gridLine(vec2 p, float spacing, float width) {
     m.castShadow = m.receiveShadow = true;
     this.scene.add(m);
   }
+  /**
+   * Ground markings are flat decals lying on the ground. To avoid z-fighting they don't write
+   * depth: they are pulled towards the camera with a polygon offset so they pass the depth test
+   * against the ground, and overlapping decals are layered by draw order (later ones on top)
+   * instead of by depth, which would flicker.
+   */
+  decal(mesh) {
+    this.decalCount = (this.decalCount || 0) + 1;
+    Object.assign(mesh.material, { depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 });
+    mesh.renderOrder = -900 + this.decalCount;
+    mesh.position.y = 0.01;
+    mesh.receiveShadow = true;
+    this.scene.add(mesh);
+    return mesh;
+  }
   paint(w, d, x, z, color, opacity = 1, rotY = 0) {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2),
-      new THREE.MeshStandardMaterial({ color, roughness: 0.8, transparent: opacity < 1, opacity, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
-    m.position.set(x, 0.005, z); m.rotation.y = rotY; m.receiveShadow = true;
-    this.scene.add(m);
-    return m;
+      new THREE.MeshStandardMaterial({ color, roughness: 0.8, transparent: opacity < 1, opacity }));
+    m.position.set(x, 0, z); m.rotation.y = rotY;
+    return this.decal(m);
   }
   sign(text, x, z, sub = '') {
     const c = document.createElement('canvas'); c.width = 512; c.height = 160;
@@ -249,8 +264,8 @@ float gridLine(vec2 p, float spacing, float width) {
     {
       const ring = (r, wdt, col) => {
         const m = new THREE.Mesh(new THREE.RingGeometry(r - wdt / 2, r + wdt / 2, 128).rotateX(-Math.PI / 2),
-          new THREE.MeshBasicMaterial({ color: col, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
-        m.position.set(-60, 0.006, -110); this.scene.add(m);
+          new THREE.MeshStandardMaterial({ color: col, roughness: 0.8 }));
+        m.position.set(-60, 0, -110); this.decal(m);
       };
       ring(30, 8, 0x3c3f45); ring(26, 0.2, 0xffffff); ring(34, 0.2, 0xffffff); ring(30, 0.15, 0xf2c230);
       for (let a = 0; a < 360; a += 30) this.cone(-60 + Math.cos(deg(a)) * 25, -110 + Math.sin(deg(a)) * 25);

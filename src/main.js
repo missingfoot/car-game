@@ -49,7 +49,7 @@ sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.03;
 const sunOffset = new THREE.Vector3(-40, 70, -25);
 scene.add(sun, sun.target);
 
-const camera = new THREE.PerspectiveCamera(70, 1, 0.1, 1500);
+const camera = new THREE.PerspectiveCamera(70, 1, 0.2, 1500); // near 0.2: twice the depth precision of 0.1 (less z-fighting far away)
 
 function resize() {
   const w = window.innerWidth, h = window.innerHeight;
