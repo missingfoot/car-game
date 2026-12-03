@@ -1,0 +1,11 @@
+Model Information:
+* title:	1978 Chevrolet Blazer K5 Cheyenne
+* source:	https://sketchfab.com/3d-models/1978-chevrolet-blazer-k5-cheyenne-419524234c7043679abbb9bf6eb0f869
+* author:	Ddiaz Design (https://sketchfab.com/ddiaz-design)
+
+Model License:
+* license type:	CC-BY-NC-SA-4.0 (http://creativecommons.org/licenses/by-nc-sa/4.0/)
+* requirements:	Author must be credited. No commercial use. Modified versions must have the same license.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "1978 Chevrolet Blazer K5 Cheyenne" (https://sketchfab.com/3d-models/1978-chevrolet-blazer-k5-cheyenne-419524234c7043679abbb9bf6eb0f869) by Ddiaz Design (https://sketchfab.com/ddiaz-design) licensed under CC-BY-NC-SA-4.0 (http://creativecommons.org/licenses/by-nc-sa/4.0/)

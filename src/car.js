@@ -1,23 +1,25 @@
 import * as THREE from 'three';
-import { buildTruck, updateRig } from './truck.js';
+import { buildRig, updateRig } from './truck.js';
+import { buildK5 } from './k5.js';
 import { NodeBeamBody } from './deform.js';
 import { LAYER_MOVING } from './physics.js';
 
 /**
- * Vehicle parameters. All units SI (kg, m, N, Nm, s). Modelled on a lifted, V8, 4x4
- * full-size pickup with long-travel suspension.
+ * Vehicle parameters. All units SI (kg, m, N, Nm, s). Modelled on a 1978 Chevrolet Blazer K5
+ * (V8, 4x4) with a ~15 cm lift and 35" tyres. Geometry matches the 3D model: 2.78 m wheelbase,
+ * 1.81 m track.
  */
 export const CAR = {
   mass: 2200,
-  comOffset: { x: 0, y: -0.6, z: 0.07 },    // CoM ~0.8 m above ground (heavy frame, engine, axles), slightly forward
+  comOffset: { x: 0, y: -0.54, z: 0.43 },   // CoM ~0.8 m above ground, 55 % on the front axle
 
   wheelRadius: 0.45,                        // 35" tyres
-  wheelWidth: 0.32,
+  wheelWidth: 0.3,
   wheelInertia: 3.4,                        // kg·m² (heavy wheel + tyre)
-  frontZ: 1.7, rearZ: -1.7,                 // 3.4 m wheelbase
-  trackHalf: 0.88,                          // 1.76 m track
+  frontZ: 1.586, rearZ: -1.198,             // 2.78 m wheelbase (body origin = model origin)
+  trackHalf: 0.906,                         // 1.81 m track
   attachY: 0.3,
-  suspMin: 0.25, suspMax: 0.66,             // 41 cm of wheel travel
+  suspMin: 0.3, suspMax: 0.66,              // 36 cm of wheel travel (bump stop before the tyre hits the fender)
   springFreqFront: 1.1, springFreqRear: 1.25, // Hz (soft truck springs, stiffer rear for load)
   damping: 0.33,
   antiRollFront: 900, antiRollRear: 700, // N/m (soft: lets you see the body roll)
@@ -49,7 +51,7 @@ export const CAR = {
 const RHO = 1.225;
 
 export class Car {
-  constructor(scene, physics, world) {
+  constructor(scene, physics, world, model) {
     this.scene = scene;
     this.physics = physics;
     this.world = world;
@@ -67,7 +69,7 @@ export class Car {
     this.abs = 1; this.tc = 1;
 
     this.buildPhysics();
-    this.buildVisual();
+    this.buildVisual(model);
     this.buildContactListener();
     this.respawn(0);
   }
@@ -79,9 +81,9 @@ export class Car {
     // Collision: frame + body + cab boxes; CoM moved down to where the mass really is
     const compound = new J.StaticCompoundShapeSettings();
     const I = J.Quat.prototype.sIdentity();
-    compound.AddShape(new J.Vec3(0, 0.22, 0), I, new J.BoxShapeSettings(new J.Vec3(0.5, 0.1, 2.6), 0.05), 0);
-    compound.AddShape(new J.Vec3(0, 0.72, 0), I, new J.BoxShapeSettings(new J.Vec3(1.0, 0.28, 2.85), 0.06), 0);
-    compound.AddShape(new J.Vec3(0, 1.28, 0.4), I, new J.BoxShapeSettings(new J.Vec3(0.92, 0.27, 0.78), 0.06), 0);
+    compound.AddShape(new J.Vec3(0, 0.29, 0.07), I, new J.BoxShapeSettings(new J.Vec3(1.02, 0.32, 2.38), 0.06), 0);  // lower body + bumpers
+    compound.AddShape(new J.Vec3(0, 1.04, -0.65), I, new J.BoxShapeSettings(new J.Vec3(0.96, 0.43, 1.53), 0.06), 0); // cab + hardtop
+    compound.AddShape(new J.Vec3(0, 0.78, 1.62), I, new J.BoxShapeSettings(new J.Vec3(1.0, 0.17, 0.75), 0.05), 0);   // hood / fenders
     const shape = new J.OffsetCenterOfMassShapeSettings(
       new J.Vec3(C.comOffset.x, C.comOffset.y, C.comOffset.z), compound);
 
@@ -181,23 +183,24 @@ export class Car {
   }
 
   // ------------------------------------------------------------------------
-  buildVisual() {
+  buildVisual(model) {
     const g = new THREE.Group();
     this.group = g;
     this.scene.add(g);
-    const t = buildTruck(g, CAR);
-    this.wheelMeshes = t.wheels;
-    this.rig = t.rig;
-    this.tailMat = t.mat.tail;
+    const k5 = buildK5(g, model.gltf, CAR, model.envMap);
+    this.wheelMeshes = k5.wheels;
+    this.tailMat = k5.tailMat;
+    this.rig = buildRig(g, CAR);
 
-    // Node-beam crash body enclosing the body panels; nodes on the frame rails are pinned
+    // Node-beam crash lattice around the body; nodes along the frame rails are pinned
     this.deform = new NodeBeamBody({
-      min: new THREE.Vector3(-1.1, 0.4, -3.0), max: new THREE.Vector3(1.1, 1.62, 3.0),
-      dims: [4, 4, 13],
-      fixed: (x, y) => y < 0.45 && Math.abs(x) < 0.5,
+      min: new THREE.Vector3(-1.15, -0.1, -2.45), max: new THREE.Vector3(1.15, 1.55, 2.6),
+      dims: [4, 5, 13],
+      fixed: (x, y) => y < 0.0 && Math.abs(x) < 0.5,
     });
-    t.body.forEach(m => this.deform.bind(m));
+    k5.body.forEach(m => this.deform.bind(m));
     this.wheelLocal = [0, 1, 2, 3].map(() => new THREE.Vector3());
+    this.wheelOutward = new THREE.Vector3();
   }
 
   /** Crash detection: Jolt tells us about new contacts on the truck body. */
@@ -402,11 +405,14 @@ export class Car {
       const w = this.wheelMeshes[i];
       w.position.set(t.GetX(), t.GetY(), t.GetZ());
       w.quaternion.set(q.GetX(), q.GetY(), q.GetZ(), q.GetW());
+      // the rim's outer face must point away from the body
+      const out = this.wheelOutward.set(0, 1, 0).applyQuaternion(w.quaternion).x * Math.sign(w.position.x);
+      w.userData.setOutward(out >= 0 ? w.userData.outward : -w.userData.outward);
       this.wheelLocal[i].copy(w.position);
     }
     updateRig(this.rig, this.wheelLocal, this.wheels[0].GetSteerAngle(), CAR);
     const braking = this.controller.GetBrakeInput() > 0 || this.input.handbrake > 0;
-    this.tailMat.emissiveIntensity = braking ? 3.5 : 0.6;
+    this.tailMat.emissiveIntensity = braking ? 5 : 0.8;
   }
 
   telemetry() {

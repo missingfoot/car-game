@@ -6,6 +6,7 @@ import { Car, CAR } from './car.js';
 import { Input } from './input.js';
 import { SkidMarks, Smoke } from './effects.js';
 import { CarAudio } from './audio.js';
+import { loadK5, makeCarEnv } from './k5.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -190,11 +191,12 @@ function buildTeleports() {
 // Boot
 // ---------------------------------------------------------------------------
 async function boot() {
-  physics = await Physics.create();
+  const [phys, gltf] = await Promise.all([Physics.create(), loadK5()]);
+  physics = phys;
   world = new GridMap(scene, physics);
   buildTeleports();
   scene.fog.near = 250; scene.fog.far = 900;
-  car = new Car(scene, physics, world);
+  car = new Car(scene, physics, world, { gltf, envMap: makeCarEnv(renderer) });
   car.assists = assists.checked;
   skids = new SkidMarks(scene);
   smoke = new Smoke(scene);
@@ -270,9 +272,9 @@ function loop(now) {
   const speedK = Math.min(st.speed / 50, 1);
   if (camMode === 1) {
     // Bonnet cam
-    const p = new THREE.Vector3(0, 1.75, 0.85).applyQuaternion(st.quat).add(st.pos);
+    const p = new THREE.Vector3(0.35, 1.12, 0.2).applyQuaternion(st.quat).add(st.pos);
     camera.position.copy(p);
-    camera.lookAt(new THREE.Vector3(0, 1.3, 12).applyQuaternion(st.quat).add(st.pos));
+    camera.lookAt(new THREE.Vector3(0.35, 0.95, 12).applyQuaternion(st.quat).add(st.pos));
   } else {
     const touching = orbit.pointers.size > 0 || now - orbit.lastTouch < 1500;
     if (!touching) { const k = Math.exp(-dt * 2.5); orbit.yaw *= k; orbit.pitch *= k; }

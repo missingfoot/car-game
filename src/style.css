@@ -85,3 +85,5 @@ button.big { font-size: 22px; font-weight: 800; padding: 16px 56px; border-radiu
 .settings select { flex: 1; font: inherit; padding: 6px; border-radius: 8px; background: #222833; color: #fff; border: 1px solid rgba(255,255,255,.2); }
 .panel { max-height: 100%; overflow-y: auto; }
 #menu { overflow-y: auto; touch-action: pan-y; }
+.credit { margin-top: 6px; }
+.credit a { color: inherit; }

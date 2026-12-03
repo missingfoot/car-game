@@ -62,6 +62,7 @@ export class NodeBeamBody {
 
   reset() {
     this.pos.set(this.rest);
+    this.resetting = true;
     for (let e = 0; e < this.ba.length; e++) {
       const p = this.ba[e] * 3, q = this.bb[e] * 3;
       const L = Math.hypot(this.rest[q] - this.rest[p], this.rest[q + 1] - this.rest[p + 1], this.rest[q + 2] - this.rest[p + 2]);
@@ -69,6 +70,7 @@ export class NodeBeamBody {
     }
     this.dirty = true;
     this.updateMeshes();
+    this.resetting = false;
   }
 
   /** Skin a mesh (its geometry must already be in vehicle-local space). */
@@ -87,7 +89,17 @@ export class NodeBeamBody {
       cellIdx[v] = this.id(i, j, k);
       t[v * 3] = fx - i; t[v * 3 + 1] = fy - j; t[v * 3 + 2] = fz - k;
     }
-    this.meshes.push({ mesh, base, cellIdx, t });
+    // Keep the authored normals (hard edges, smoothing groups) and add only the change the
+    // dent makes: n = authored + (normals of the dented shape - normals of the undented shape)
+    const N = g.attributes.normal;
+    const authored = N ? new Float32Array(N.array) : null;
+    let restN = null;
+    if (authored) {
+      g.computeVertexNormals();
+      restN = new Float32Array(g.attributes.normal.array);
+      g.attributes.normal.array.set(authored);
+    }
+    this.meshes.push({ mesh, base, cellIdx, t, authored, restN, moved: false });
   }
 
   /**
@@ -188,9 +200,22 @@ export class NodeBeamBody {
         }
         arr[v * 3] = m.base[v * 3] + ox; arr[v * 3 + 1] = m.base[v * 3 + 1] + oy; arr[v * 3 + 2] = m.base[v * 3 + 2] + oz;
       }
-      m.mesh.geometry.attributes.position.needsUpdate = true;
-      m.mesh.geometry.computeVertexNormals();
-      m.mesh.geometry.computeBoundingSphere();
+      const geo = m.mesh.geometry;
+      geo.attributes.position.needsUpdate = true;
+      if (m.authored) {
+        const nrm = geo.attributes.normal.array;
+        if (this.resetting) nrm.set(m.authored);
+        else {
+          geo.computeVertexNormals();
+          for (let i = 0; i < nrm.length; i += 3) {
+            let x = m.authored[i] + nrm[i] - m.restN[i], y = m.authored[i + 1] + nrm[i + 1] - m.restN[i + 1], z = m.authored[i + 2] + nrm[i + 2] - m.restN[i + 2];
+            const l = Math.hypot(x, y, z) || 1;
+            nrm[i] = x / l; nrm[i + 1] = y / l; nrm[i + 2] = z / l;
+          }
+        }
+        geo.attributes.normal.needsUpdate = true;
+      } else geo.computeVertexNormals();
+      geo.computeBoundingSphere();
     }
   }
 
