@@ -9,7 +9,7 @@ import { LAYER_MOVING } from './physics.js';
 export const CAR = {
   mass: 1350,
   bodyHalf: { x: 0.9, y: 0.28, z: 2.2 },
-  comOffset: { x: 0, y: -0.16, z: 0.16 },   // shift CoM low and slightly forward (front engine, ~53/47)
+  comOffset: { x: 0, y: -0.2, z: 0.16 },   // shift CoM low and slightly forward (front engine, ~53/47)
 
   wheelRadius: 0.33,
   wheelWidth: 0.245,
@@ -58,7 +58,9 @@ export class Car {
     this.steerSmoothed = 0;
     this.direction = 1;          // 1 forward, -1 reverse
     this.reverseHold = 0;
-    this.surface = [0, 0, 0, 0]; // per-wheel off-road factor
+    this.surface = [0, 0, 0, 0]; // per-wheel 'dirt' factor (for effects)
+    this.grip = [1, 1, 1, 1];    // per-wheel surface grip multiplier
+    this.drag = [0, 0, 0, 0];    // per-wheel extra rolling resistance coefficient
     this.abs = 1; this.tc = 1;
 
     this.buildPhysics();
@@ -72,8 +74,9 @@ export class Car {
 
     // Body: lower tub + cabin, CoM shifted down/forward
     const compound = new J.StaticCompoundShapeSettings();
-    compound.AddShape(new J.Vec3(0, 0, 0), J.Quat.prototype.sIdentity(),
-      new J.BoxShapeSettings(new J.Vec3(C.bodyHalf.x, C.bodyHalf.y, C.bodyHalf.z), 0.08), 0);
+    // Collision tub sits a little higher than the visual body (underbody clearance at full bump)
+    compound.AddShape(new J.Vec3(0, 0.07, 0), J.Quat.prototype.sIdentity(),
+      new J.BoxShapeSettings(new J.Vec3(C.bodyHalf.x, C.bodyHalf.y - 0.07, C.bodyHalf.z - 0.05), 0.08), 0);
     compound.AddShape(new J.Vec3(0, 0.5, -0.35), J.Quat.prototype.sIdentity(),
       new J.BoxShapeSettings(new J.Vec3(0.72, 0.22, 1.0), 0.08), 0);
     const shape = new J.OffsetCenterOfMassShapeSettings(
@@ -156,7 +159,7 @@ export class Car {
     // Surface-dependent grip (asphalt vs grass) through Jolt's friction callback
     const cb = new J.VehicleConstraintCallbacksJS();
     cb.GetCombinedFriction = (wheelIndex, dir, tireFriction /* , body2, subShape */) =>
-      tireFriction * (1 - 0.42 * this.surface[wheelIndex]);
+      tireFriction * this.grip[wheelIndex];
     cb.OnPreStepCallback = () => {};
     cb.OnPostCollideCallback = () => {};
     cb.OnPostStepCallback = () => {};
@@ -242,9 +245,11 @@ export class Car {
   }
 
   // ------------------------------------------------------------------------
-  respawn(trackIndex) {
+  respawn(trackIndex) { this.placeAt(this.world.spawnAt(trackIndex)); }
+
+  /** Teleport to {x, y, z, heading}, upright and at rest. */
+  placeAt(s) {
     const J = this.Jolt;
-    const s = this.world.spawnAt(trackIndex);
     const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), s.heading);
     const p = new J.RVec3(s.x, s.y, s.z), jq = new J.Quat(q.x, q.y, q.z, q.w);
     const bi = this.physics.bodies;
@@ -282,7 +287,8 @@ export class Car {
       const w = this.wheels[i];
       if (w.HasContact()) {
         const cp = w.GetContactPosition();
-        this.surface[i] = this.world.offRoad(cp.GetX(), cp.GetZ());
+        const sf = this.world.surfaceAt(cp.GetX(), cp.GetY(), cp.GetZ());
+        this.surface[i] = sf.dirt; this.grip[i] = sf.grip; this.drag[i] = sf.drag;
       }
     }
 
@@ -342,8 +348,8 @@ export class Car {
     if (speed > 0.5) {
       const drag = 0.5 * RHO * C.cdA * speed * speed;
       let anyContact = false, offRoad = 0;
-      for (let i = 0; i < 4; i++) { if (this.wheels[i].HasContact()) { anyContact = true; offRoad += this.surface[i] / 4; } }
-      const roll = anyContact ? C.mass * 9.81 * (C.rollingResistance + offRoad * 0.035) : 0;
+      for (let i = 0; i < 4; i++) { if (this.wheels[i].HasContact()) { anyContact = true; offRoad += this.drag[i] / 4; } }
+      const roll = anyContact ? C.mass * 9.81 * (C.rollingResistance + offRoad) : 0;
       const f = (drag + roll) / speed;
       this.tmpV.Set(-st.vel.x * f, -st.vel.y * f, -st.vel.z * f);
       bi.AddForce(this.bodyID, this.tmpV, J.EActivation_Activate);
@@ -393,6 +399,9 @@ export class Car {
         lat: w.mLateralSlip,
         long: w.mLongitudinalSlip,
         surface: this.surface[i],
+        grip: this.grip[i],
+        load: w.HasContact() ? w.GetSuspensionLambda() / this.physics.fixedDt : 0,
+        susp: w.GetSuspensionLength(),
         pos: w.HasContact() ? (() => { const c = w.GetContactPosition(); return new THREE.Vector3(c.GetX(), c.GetY(), c.GetZ()); })() : null,
       })),
     };

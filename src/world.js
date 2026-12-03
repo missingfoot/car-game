@@ -148,6 +148,13 @@ export class World {
     if (pd < PLAZA.r) return 0; // plaza is tarmac
     return smoothstep(ROAD_HALF + 0.3, ROAD_HALF + 1.2, d);
   }
+  /** Surface properties at a contact point: grip multiplier, extra rolling drag, dirt (effects) */
+  surfaceAt(x, y, z) {
+    const off = this.offRoad(x, z);
+    return { grip: 1 - 0.42 * off, drag: 0.035 * off, dirt: off };
+  }
+  /** Pose used by the RESET button */
+  resetPose(pos) { return this.spawnAt(this.nearestTrackIndex(pos.x, pos.z)); }
   /** Nearest track index (or -1 if far away) */
   trackIndexAt(x, z) {
     const gx = Math.round((x - X0) / CELL), gz = Math.round((z - Z0) / CELL);

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { Physics } from './physics.js';
 import { World } from './world.js';
+import { GridMap } from './gridmap.js';
+import { Telemetry } from './telemetry.js';
 import { Car, CAR } from './car.js';
 import { Input } from './input.js';
 import { SkidMarks, Smoke } from './effects.js';
@@ -69,7 +71,7 @@ resize();
 // ---------------------------------------------------------------------------
 // Game state
 // ---------------------------------------------------------------------------
-let physics, world, car, skids, smoke;
+let physics, world, car, skids, smoke, telemetry;
 const input = new Input();
 const audio = new CarAudio();
 let running = false;
@@ -78,10 +80,14 @@ const camPos = new THREE.Vector3();
 const camLook = new THREE.Vector3();
 let camYaw = 0;
 let flippedTime = 0;
+// Touch camera: drag = orbit around the car, pinch = zoom. Springs back behind the car.
+const orbit = { yaw: 0, pitch: 0, zoom: 1, lastTouch: -1e9, pointers: new Map(), pinchDist: 0 };
 
 const lap = { start: 0, best: Infinity, cp1: false, cp2: false, lastIdx: 0, running: false };
 
 const settings = JSON.parse(localStorage.getItem('gyrodrift.settings') || '{}');
+const mapSel = $('mapSel');
+mapSel.value = new URLSearchParams(location.search).get('map') || settings.map || 'circuit';
 const sens = $('sens'), invert = $('invert'), assists = $('assists'), sound = $('sound');
 if (settings.sens) sens.value = settings.sens;
 invert.checked = !!settings.invert;
@@ -95,12 +101,16 @@ function applySettings() {
   if (car) car.assists = assists.checked;
   $('sensVal').textContent = `${sens.value}°`;
   localStorage.setItem('gyrodrift.settings', JSON.stringify({
-    sens: +sens.value, invert: invert.checked, assists: assists.checked, sound: sound.checked,
+    map: mapSel.value, sens: +sens.value, invert: invert.checked, assists: assists.checked, sound: sound.checked,
     best: Number.isFinite(lap.best) ? lap.best : undefined,
   }));
 }
 [sens, invert, assists, sound].forEach(el => el.addEventListener('input', applySettings));
 applySettings();
+mapSel.addEventListener('change', () => {
+  applySettings();
+  const u = new URL(location.href); u.searchParams.delete('map'); location.replace(u); // rebuild the world cleanly
+});
 
 input.bindPedal($('btnGas'), 'gas');
 input.bindPedal($('btnBrake'), 'brake');
@@ -108,14 +118,46 @@ input.bindPedal($('btnHand'), 'hand');
 
 function resetCar() {
   if (!car) return;
-  const p = car.getState().pos;
-  car.respawn(world.nearestTrackIndex(p.x, p.z));
+  const st = car.getState();
+  car.placeAt(world.resetPose(st.pos, st.fwd));
   skids.last = [null, null, null, null];
 }
 $('btnReset').addEventListener('click', resetCar);
 $('btnCam').addEventListener('click', () => { camMode = (camMode + 1) % 3; });
 $('btnMenu').addEventListener('click', () => { running = false; $('menu').classList.remove('hidden'); $('btnStart').textContent = 'RESUME'; });
 $('btnCalib').addEventListener('click', () => input.calibrate());
+$('btnData').addEventListener('click', () => telemetry.toggle());
+
+// ---- Orbit / pinch-zoom camera (pointer events on the 3D view only) ----
+canvas.addEventListener('pointerdown', (e) => {
+  canvas.setPointerCapture(e.pointerId);
+  orbit.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  orbit.pinchDist = 0;
+});
+canvas.addEventListener('pointermove', (e) => {
+  const p = orbit.pointers.get(e.pointerId);
+  if (!p) return;
+  const dx = e.clientX - p.x, dy = e.clientY - p.y;
+  p.x = e.clientX; p.y = e.clientY;
+  orbit.lastTouch = performance.now();
+  if (orbit.pointers.size === 1) {
+    const k = 5 / Math.max(window.innerWidth, 320);
+    orbit.yaw -= dx * k;
+    orbit.pitch = THREE.MathUtils.clamp(orbit.pitch + dy * k, -0.2, 1.25);
+  } else if (orbit.pointers.size === 2) {
+    const [a, b] = [...orbit.pointers.values()];
+    const d = Math.hypot(a.x - b.x, a.y - b.y);
+    if (orbit.pinchDist > 0) orbit.zoom = THREE.MathUtils.clamp(orbit.zoom * orbit.pinchDist / d, 0.45, 4);
+    orbit.pinchDist = d;
+  }
+});
+const endPointer = (e) => { orbit.pointers.delete(e.pointerId); orbit.pinchDist = 0; };
+canvas.addEventListener('pointerup', endPointer);
+canvas.addEventListener('pointercancel', endPointer);
+canvas.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  orbit.zoom = THREE.MathUtils.clamp(orbit.zoom * Math.exp(e.deltaY * 0.001), 0.45, 4);
+}, { passive: false });
 window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyR') resetCar();
   if (e.code === 'KeyC') camMode = (camMode + 1) % 3;
@@ -138,16 +180,37 @@ $('btnStart').addEventListener('click', async () => {
   if (!lap.running) { lap.running = true; lap.start = performance.now(); }
 });
 
+function buildTeleports() {
+  const box = $('teleports');
+  box.classList.remove('hidden');
+  world.spots.forEach((sp) => {
+    const b = document.createElement('button');
+    b.className = 'small'; b.textContent = sp.name;
+    b.addEventListener('click', () => {
+      car.placeAt(sp);
+      skids.last = [null, null, null, null];
+      camYaw = sp.heading;
+      $('btnStart').click();
+    });
+    box.appendChild(b);
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Boot
 // ---------------------------------------------------------------------------
 async function boot() {
   physics = await Physics.create();
-  world = new World(scene, physics);
+  world = mapSel.value === 'grid' ? new GridMap(scene, physics) : new World(scene, physics);
+  if (world.spots) buildTeleports();
+  if (!world.track) $('lap').classList.add('hidden');
+  if (mapSel.value === 'grid') { scene.fog.near = 250; scene.fog.far = 900; }
   car = new Car(scene, physics, world);
   car.assists = assists.checked;
   skids = new SkidMarks(scene);
   smoke = new Smoke(scene);
+  telemetry = new Telemetry($('telemetry'));
+  if (mapSel.value === 'grid') telemetry.toggle(true);
 
   const s = car.getState();
   camPos.copy(s.pos).add(new THREE.Vector3(0, 3, -8).applyQuaternion(s.quat));
@@ -244,12 +307,21 @@ function loop(now) {
     camera.position.copy(p);
     camera.lookAt(new THREE.Vector3(0, 0.75, 12).applyQuaternion(st.quat).add(st.pos));
   } else {
-    const dist = camMode === 0 ? 6.0 + speedK * 1.5 : 10;
-    const height = camMode === 0 ? 2.4 : 4.4;
-    const target = st.pos.clone().addScaledVector(camF, -dist);
-    target.y = Math.max(st.pos.y + height, world.heightAt(target.x, target.z) + 1.2);
-    camPos.lerp(target, 1 - Math.exp(-dt * 10));
-    camLook.lerp(st.pos.clone().addScaledVector(camF, 4).add(new THREE.Vector3(0, 0.9, 0)), 1 - Math.exp(-dt * 14));
+    const touching = orbit.pointers.size > 0 || now - orbit.lastTouch < 1500;
+    if (!touching) { const k = Math.exp(-dt * 2.5); orbit.yaw *= k; orbit.pitch *= k; }
+    const baseDist = camMode === 0 ? 7.0 + speedK * 1.5 : 11;
+    const baseH = camMode === 0 ? 2.6 : 4.6;
+    const dist = baseDist * orbit.zoom;
+    const pitch = THREE.MathUtils.clamp(Math.atan2(baseH - 0.9, baseDist) + orbit.pitch, -0.05, 1.45);
+    const ang = camYaw + orbit.yaw;
+    const center = st.pos.clone().add(new THREE.Vector3(0, 0.9, 0));
+    const target = center.clone().add(new THREE.Vector3(
+      -Math.sin(ang) * Math.cos(pitch) * dist, Math.sin(pitch) * dist, -Math.cos(ang) * Math.cos(pitch) * dist));
+    target.y = Math.max(target.y, world.heightAt(target.x, target.z) + 0.6);
+    // Look a bit ahead of the car when driving; straight at it while orbiting
+    const ahead = Math.max(0, 1 - Math.abs(orbit.yaw) * 2 - Math.abs(orbit.pitch) * 2) * 4;
+    camPos.lerp(target, 1 - Math.exp(-dt * (touching ? 25 : 10)));
+    camLook.lerp(center.addScaledVector(camF, ahead), 1 - Math.exp(-dt * 14));
     camera.position.copy(camPos);
     camera.lookAt(camLook);
   }
@@ -259,6 +331,7 @@ function loop(now) {
   scene.getObjectByName('sky').position.copy(camera.position);
 
   // ---- HUD ----
+  telemetry.update(dt, st, tel, car, now);
   if (running) {
     $('speed').textContent = Math.round(Math.abs(st.forwardSpeed) * 3.6);
     const gear = tel.gear;

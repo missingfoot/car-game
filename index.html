@@ -21,11 +21,14 @@
         <div><span class="lbl">BEST</span> <span id="bestTime">--:--.--</span></div>
       </div>
       <div id="topBtns">
+        <button id="btnData" class="small">DATA</button>
         <button id="btnCam" class="small">CAM</button>
         <button id="btnReset" class="small">RESET</button>
         <button id="btnMenu" class="small">☰</button>
       </div>
     </div>
+
+    <canvas id="telemetry" class="hidden" width="300" height="300"></canvas>
 
     <div id="dash">
       <div id="speedo"><span id="speed">0</span><small>km/h</small></div>
@@ -48,15 +51,17 @@
       <p class="sub">Hold your phone like a steering wheel. Tilt to steer.</p>
       <div id="loading">Loading physics…</div>
       <button id="btnStart" class="big hidden">DRIVE</button>
+      <div id="teleports" class="hidden"><div class="lbl">Teleport to</div></div>
 
       <div class="settings">
+        <label>Map <select id="mapSel"><option value="circuit">Circuit</option><option value="grid">Grid map (test area)</option></select></label>
         <label>Steering sensitivity <input id="sens" type="range" min="15" max="60" value="30" /><span id="sensVal">30°</span></label>
         <label><input id="invert" type="checkbox" /> Invert gyro</label>
         <label><input id="assists" type="checkbox" checked /> Driver assists (ABS, traction control, steering aid)</label>
         <label><input id="sound" type="checkbox" checked /> Sound</label>
         <button id="btnCalib" class="small">Calibrate centre</button>
       </div>
-      <p class="hint">Desktop: arrows/WASD, Space = handbrake, R = reset, C = camera</p>
+      <p class="hint">Drag the view to orbit, pinch to zoom.<br />Desktop: arrows/WASD, Space = handbrake, R = reset, C = camera, mouse drag/wheel = orbit/zoom</p>
     </div>
   </div>
 
